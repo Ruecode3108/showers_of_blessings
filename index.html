@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Write your blessings for each month, release them into the rain, and create a video of your showers of blessings. Private by design — everything stays on your device.">
+  <meta name="theme-color" content="#7EC8FF">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 450'><path d='M170 0C185 55 340 150 340 290C340 380 262 450 170 450C78 450 0 380 0 290C0 150 155 55 170 0Z' fill='%234db8ff'/></svg>">
+  <title>Showers of Blessings</title>
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/great-vibes-latin-400-normal.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/cormorant-garamond-latin-wght-normal.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="fonts/jost-latin-wght-normal.woff2">
+  <link rel="stylesheet" href="style.css">
+  
+</head>
+<body>
+  <!-- One raindrop drawing, reused for the writing drop, the falling drops and the garden -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <path id="dropPath" d="M170 0 C185 55 340 150 340 290 C340 380 262 450 170 450 C78 450 0 380 0 290 C0 150 155 55 170 0 Z"/>
+      <linearGradient id="dropShade" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
+        <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+        <stop offset=".65" stop-color="#003a7a" stop-opacity="0"/>
+        <stop offset="1" stop-color="#003a7a" stop-opacity=".32"/>
+      </linearGradient>
+      <linearGradient id="dropGloss" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".95"/>
+        <stop offset="1" stop-color="#fff" stop-opacity=".1"/>
+      </linearGradient>
+      <linearGradient id="dropRim" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#fff" stop-opacity=".1"/>
+        <stop offset=".5" stop-color="#fff" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#fff" stop-opacity=".1"/>
+      </linearGradient>
+      <clipPath id="dropClip" clipPathUnits="objectBoundingBox"><path d="M0.5 0 C0.5441 0.1222 1 0.3333 1 0.6444 C1 0.8444 0.7706 1 0.5 1 C0.2294 1 0 0.8444 0 0.6444 C0 0.3333 0.4559 0.1222 0.5 0 Z"/></clipPath>
+      <g id="dropShine">
+        <use href="#dropPath" fill="url(#dropShade)"/>
+        <path d="M112 128 C76 178 46 238 54 296 C57 318 66 334 80 346 C68 308 74 262 102 206 C116 178 126 154 112 128 Z" fill="url(#dropGloss)"/>
+        <path d="M58 396 C104 440 240 444 292 378 C250 424 110 428 58 396 Z" fill="url(#dropRim)"/>
+        <circle cx="94" cy="374" r="13" fill="#fff" opacity=".8"/>
+        <circle cx="126" cy="388" r="10" fill="#fff" opacity=".7"/>
+        <use href="#dropPath" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linejoin="round"/>
+      </g>
+      <g id="dropShape"><use href="#dropPath" fill="currentColor"/><use href="#dropShine"/></g>
+    </defs>
+  </svg>
+
+  <div class="sky-layer">
+    <div class="mini-cloud c1"></div>
+    <div class="mini-cloud c2"></div>
+    <div class="mini-cloud c3"></div>
+    <div class="spark s1"></div>
+    <div class="spark s2"></div>
+    <div class="spark s3"></div>
+    <div class="spark s4"></div>
+    <div class="spark s5"></div>
+  </div>
+
+  <div class="behind">
+    <p class="script-line">Showers of</p>
+    <h1>BLESSINGS</h1>
+    <p class="subtitle">Write about the beautiful blessings that you received through out the year</p>
+    <p class="privacy">Private by design. Everything stays on your device.</p>
+
+    <label class="name-field">Your name <span>(used in your video title)</span>
+      <input id="nameInput" type="text" maxlength="40" placeholder="Rue" autocomplete="name">
+    </label>
+
+    <section class="intro" id="intro" aria-label="How it works">
+      <h2>How it works</h2>
+      <ol>
+        <li>Write a blessing for a month, or skip it. Add a <b>short phrase or a word that highlights your blessing</b> &mdash; that&rsquo;s what will shine in your showers.</li>
+        <li>Add a picture.</li>
+        <li>Tap <b>Release Into The Rain</b>. On the last month, release the showers and choose your music.</li>
+        <li>Watch your blessings fall. Tap any drop to read it. Then <b>create a video</b> of your showers to save or download.</li>
+      </ol>
+      <div class="intro-actions">
+        <label class="intro-ack"><input type="checkbox" id="introAck"> I have read the instructions</label>
+        <button type="button" id="introDone" class="pill primary" disabled>Got it</button>
+      </div>
+    </section>
+
+    <div class="blessing-box" id="writer">
+      <p class="month-label" id="monthLabel">January</p>
+      <p class="write-label">Write your blessing for this month &mdash; or add a phrase or word that highlights it</p>
+
+      <div class="drop-shadow">
+        <div class="raindrop-wrap">
+          <svg class="drop-art" id="writerDrop" viewBox="0 0 340 450" preserveAspectRatio="none" aria-hidden="true"><use href="#dropShape"/></svg>
+          <div class="raindrop-input">
+            <textarea id="blessingInput" placeholder="I am blessed with..." rows="3"></textarea>
+            <div class="writer-inside">
+              <div class="tools">
+                <button id="wordBtn" type="button" aria-label="Add a phrase or a word that highlights your blessing"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
+                <label class="tool-btn" for="photoInput" aria-label="Add pictures"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></label>
+                <input id="photoInput" type="file" accept="image/*" multiple hidden>
+              </div>
+              <button id="wordChip" class="word-chip" type="button" hidden><span id="wordChipText"></span></button>
+              <div id="thumbs" class="thumbs"></div>
+              <p id="writerStatus"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="month-nav">
+        <button id="prevBtn" type="button">Back</button>
+        <span id="monthCount">1 / 12</span>
+        <button id="releaseBtn" type="button">Release Into The Rain</button>
+      </div>
+      <div class="dots" id="dots" role="group" aria-label="Jump to a month"></div>
+      <p class="hint">One month at a time. You can skip a month if you want.</p>
+      <p class="save-note" id="saveNote">Everything stays on this device. Clearing your browser data erases it.</p>
+    </div>
+
+    <p class="write-label" id="finaleText" hidden>Your showers of blessing</p>
+    <div class="end-bar" id="endBar" hidden><button id="replayBtn" type="button" class="pill primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>Replay the showers</button> <button id="musicBtn" type="button" class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Choose music</button> <button id="videoBtn" type="button" class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>Create a video</button> <button id="shareBtn" type="button" class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>Share with friends</button><p class="hint">Tap any drop to read it or edit it.</p></div>
+    <section class="music-screen" id="musicScreen" hidden>
+      <h2>Choose your music</h2>
+      <p class="sub">Tap a song to hear it. Then start your showers.</p>
+      <ul class="music-list" id="musicList"></ul>
+      <input id="musicFile" type="file" accept="audio/*" hidden>
+      <p id="musicNote" role="status"></p>
+      <button id="musicStart" type="button" class="pill primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg><span id="musicStartText">Start the showers</span></button>
+    </section>
+    <div id="garden" class="garden"></div>
+    <button id="startOver" class="link-btn" type="button">Start over</button>
+  </div>
+
+
+
+  <div id="banner" role="status" hidden></div>
+
+  <dialog id="videoSheet">
+    <h2>Your video</h2>
+    <p id="videoStatus" role="status">Creating your video…</p>
+    <div class="ws-meter"><i id="videoMeter"></i></div>
+    <video id="videoPreview" controls playsinline hidden style="width:100%;border-radius:14px;margin-top:10px"></video>
+    <div class="ws-row">
+      <a id="videoDownload" class="pill primary" hidden>Download video</a>
+      <button id="videoSave" type="button" class="pill" hidden>Save to device</button>
+      <button id="videoShare" type="button" class="pill" hidden>Share video with friends</button>
+      <button id="videoClose" type="button" class="pill">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="viewer">
+    <div id="viewerBody"></div>
+    <div class="ws-row"><button id="editBtn" type="button" class="pill primary">Edit</button><button id="clearBtn" type="button" class="pill">Clear month</button><button id="closeViewer" type="button" class="pill">Close</button></div>
+  </dialog>
+
+  <dialog id="wordSheet">
+    <h2 id="wsTitle">Add a phrase or a word</h2>
+    <p class="ws-stage">Type a short phrase or a word that highlights your blessing.</p>
+    <div class="ws-or"><input id="wordInput" type="text" maxlength="60" placeholder="e.g. Faithful" autocomplete="off"></div>
+    <div class="ws-row"><button id="wsClear" type="button" class="pill">Clear</button><button id="wsDone" type="button" class="pill primary">Done</button></div>
+  </dialog>
+
+  <div class="cloud-cover" id="cover">
+    <svg class="curtain-svg left-svg" viewBox="0 0 500 800" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="cloudGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="60%" stop-color="#F0F8FF"/>
+          <stop offset="100%" stop-color="#C8E6FF"/>
+        </linearGradient>
+        <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+      </defs>
+      <path filter="url(#soft)" fill="url(#cloudGrad)" d="M0,800 L0,320 Q40,280 80,300 Q110,200 190,230 Q220,150 310,190 Q360,120 420,180 Q470,140 500,200 L500,800 Z"/>
+    </svg>
+    <svg class="curtain-svg right-svg" viewBox="0 0 500 800" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="cloudGrad2" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="60%" stop-color="#F0F8FF"/>
+          <stop offset="100%" stop-color="#C8E6FF"/>
+        </linearGradient>
+        <filter id="soft2"><feGaussianBlur stdDeviation="6"/></filter>
+      </defs>
+      <path filter="url(#soft2)" fill="url(#cloudGrad2)" d="M0,800 L0,200 Q30,140 80,180 Q140,120 190,190 Q280,150 310,230 Q390,200 420,300 Q460,280 500,320 L500,800 Z"/>
+    </svg>
+  </div>
+
+  <button id="enterBtn">Enter the Clouds</button>
+
+  <button id="soundBtn" class="sound-btn" type="button" aria-label="Sound on or off" hidden><svg class="icon ic-on" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon ic-off" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg></button>
+  
+
+  <script src="tracks.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
