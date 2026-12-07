@@ -290,20 +290,19 @@ const Music = (() => {
     }
   };
 })();
-/* ---------- Music screen: pick a song before the showers ---------- */
+/* ---------- Music screen: soft chimes, your own upload, or no music ---------- */
 function applyMusic(o) {
-  const t = o.type === 'track' && TRACKS.find(x => x.id === o.id);
+  const t = o.type === 'track' && typeof TRACKS !== 'undefined' && TRACKS.find(x => x.id === o.id);   // bundled tracks are gone; this only covers an old saved choice
   if (o.type === 'file' && o.blob) Music.use({ type: 'file', url: URL.createObjectURL(o.blob) });
   else if (t) Music.use({ type: 'track', url: t.file });
   else if (o.type === 'none') Music.use({ type: 'none' });
   else Music.use({ type: 'ambient' });
 }
-function musicOptions() {
+function musicOptions() {   // exactly three choices: soft chimes, upload your own music, or no music
   return [
-    { id: 'ambient', type: 'ambient', name: 'Soft chimes', note: 'Built in' },
-    ...TRACKS.map(t => ({ id: t.id, type: 'track', name: t.name, note: t.credit || '' })),
-    { id: 'file', type: 'file', name: userFile ? userFile.name : 'My own song', note: userFile && musicSel.id === 'file' ? 'Tap to change' : 'Pick a song from your device' },
-    { id: 'none', type: 'none', name: 'No music', note: '' }
+    { id: 'ambient', type: 'ambient', name: 'Soft chimes', note: 'Gentle built-in chimes' },
+    { id: 'file', type: 'file', name: 'Upload my own music', note: userFile ? userFile.name + (musicSel.id === 'file' ? ' · Tap to change' : '') : 'Pick a song from your device' },
+    { id: 'none', type: 'none', name: 'No music', note: 'Watch the showers in silence' }
   ];
 }
 function renderMusic() {
@@ -541,7 +540,7 @@ $('enterBtn').onclick = () => {
       data = saved.blessings.map(b => ({ text: b.text || '', word: b.word || '', photos: b.photos || [] }));
       if (hadVoice) persist();
       finished = !!saved.finished;
-      if (saved.music) { musicSel = saved.music; if (musicSel.type === 'file') userFile = musicSel; }
+      if (saved.music) { musicSel = saved.music; if (musicSel.type === 'file') userFile = musicSel; if (musicSel.type === 'track' && typeof TRACKS === 'undefined') musicSel = { id: 'ambient', type: 'ambient' }; }
       if (typeof saved.name === 'string') userName = saved.name;
       const ni = $('nameInput'); if (ni) ni.value = userName;
     }
@@ -789,7 +788,7 @@ async function makeVideo() {
   if ($('videoShare')) $('videoShare').hidden = true;
   $('videoMeter').style.width = '0';
   if (!window.MediaRecorder || !window.HTMLCanvasElement || !HTMLCanvasElement.prototype.captureStream || typeof MediaStream === 'undefined') {
-    $('videoStatus').textContent = 'Sorry, this browser cannot create videos. Try Chrome or Safari.';
+    $('videoStatus').textContent = 'Sorry, this browser cannot create videos here. On a phone, update Chrome or Safari — or open this page in Chrome/Safari instead of an in-app browser — or try creating the video on a computer.';
     sheet.showModal(); return;
   }
   if (!items.length) {
@@ -822,7 +821,7 @@ async function makeVideo() {
     $('videoStatus').textContent = 'Your video is ready. Download it, or save it to your device.';
   } catch (e) {
     if (my !== videoRun) return;
-    $('videoStatus').textContent = 'Sorry, your browser could not create the video. Try Chrome or Safari.';
+    $('videoStatus').textContent = 'Sorry, your browser could not create the video. On a phone, keep this page open in Chrome or Safari while it records (about a minute, screen on), then tap Create a video again.';
   }
 }
 $('videoBtn').onclick = makeVideo;
@@ -1049,6 +1048,32 @@ function renderVideoFrame(ctx, t, items, slots, VW, VH) {
 }
 
 /* ---------- Recording: steady timer, 1-second pieces, and a retry if the browser's recorder gives up early ---------- */
+/* Frame timer for recording: a Worker keeps ticking when the tab is covered, but some phone
+   browsers (and in-app WebViews) block or throttle blob workers, which used to leave the
+   recording stuck at 0% forever. Fall back to setInterval if the worker errors or goes quiet. */
+function startFrameTicker(intervalMs, onTick) {
+  let worker = null, interval = null, stopped = false, watchdog = null;
+  const armWatchdog = ms => { clearTimeout(watchdog); watchdog = setTimeout(fallback, ms); };
+  function fallback() {
+    if (stopped || interval) return;
+    if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+    interval = setInterval(onTick, intervalMs);
+  }
+  const stop = () => {
+    if (stopped) return; stopped = true;
+    clearTimeout(watchdog); clearInterval(interval); interval = null;
+    if (worker) { try { worker.postMessage(0); } catch (e) {} try { worker.terminate(); } catch (e) {} worker = null; }
+  };
+  try {
+    worker = new Worker(URL.createObjectURL(new Blob(['let id;onmessage=e=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}'], { type: 'text/javascript' })));
+    worker.onmessage = () => { onTick(); armWatchdog(2500); };   // ticks keep resetting the watchdog
+    worker.onerror = fallback;
+    worker.postMessage(intervalMs);
+  } catch (e) { fallback(); }
+  if (worker) armWatchdog(1500);   // no tick within 1.5s (blocked/throttled worker) -> plain timer
+  return stop;
+}
+
 async function recordOnce(items, tier, onProgress) {
   const VW = VID.W, VH = VID.H, FPS = tier.fps;
   const canvas = document.createElement('canvas');
@@ -1057,12 +1082,18 @@ async function recordOnce(items, tier, onProgress) {
   const slots = computeSlots(items.length, VW, VH);
   const total = VID.INTRO + (items.length - 1) * VID.SPACING + VID.FALL + 2.8;
   const mime = videoMime();
-  const tracks = [...canvas.captureStream(FPS).getVideoTracks()];
+  const videoTracks = [...canvas.captureStream(FPS).getVideoTracks()];
+  const tracks = [...videoTracks];
   const wasMuted = muted;
-  try { Music.mute(false); Music.level(1); Music.start(); const at = Music.videoTrack(); if (at) tracks.push(at); } catch (e) {}
+  try { Music.mute(false); Music.level(1); Music.start(); const at = musicSel.type === 'none' ? null : Music.videoTrack(); if (at) tracks.push(at); } catch (e) {}   // no silent audio track when No music was chosen: some phone recorders reject the mix
   const opts = { videoBitsPerSecond: tier.bps };
   if (mime) opts.mimeType = mime;
-  const rec = new MediaRecorder(new MediaStream(tracks), opts);
+  let rec;
+  try { rec = new MediaRecorder(new MediaStream(tracks), opts); }
+  catch (e) {   // some phone browsers throw for the requested mime/audio combination: retry plain, then video-only
+    try { rec = new MediaRecorder(new MediaStream(tracks)); }
+    catch (e2) { rec = new MediaRecorder(new MediaStream(videoTracks)); }
+  }
   videoRec = rec;
   const chunks = [];
   let ending = false, failed = false;
@@ -1073,10 +1104,10 @@ async function recordOnce(items, tier, onProgress) {
   draw(0);
   rec.start(1000);                                                          // save a piece every second
   const started = performance.now();
-  const ticker = new Worker(URL.createObjectURL(new Blob(['let id;onmessage=e=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}'], { type: 'text/javascript' })));
-  await new Promise(resolve => {                                            // a worker timer keeps going even if the tab is covered
+  let stopTicker = () => {};
+  await new Promise(resolve => {                                            // worker timer when available (keeps going if the tab is covered), plain timer otherwise
     let last = 0;
-    ticker.onmessage = () => {
+    stopTicker = startFrameTicker(1000 / FPS, () => {
       if (videoCancelled || failed) { resolve(); return; }
       const now = performance.now();
       if (now - last < 800 / FPS) return;
@@ -1085,16 +1116,15 @@ async function recordOnce(items, tier, onProgress) {
       draw(Math.min(t, total));
       if (onProgress) onProgress(Math.min(1, t / total));
       if (t >= total) resolve();
-    };
-    ticker.postMessage(1000 / FPS);
+    });
   });
-  ticker.postMessage(0); ticker.terminate();
+  stopTicker();
   ending = true;
   if (rec.state !== 'inactive') { try { rec.requestData(); rec.stop(); } catch (e) {} }
   await stopped;
   videoRec = null;
   try { Music.mute(wasMuted); Music.level(0.3); } catch (e) {}
-  const type = mime || 'video/webm';
+  const type = rec.mimeType || mime || 'video/webm';   // the recorder's actual container (it may normalise or fall back)
   return { ok: !failed && !videoCancelled, blob: new Blob(chunks, { type }), type, ext: type.indexOf('mp4') >= 0 ? 'mp4' : 'webm' };
 }
 
@@ -1114,8 +1144,13 @@ async function renderShowerVideo(items, onProgress) {
   const secs = VID.INTRO + (n - 1) * VID.SPACING + VID.FALL + 2.8, hint = $('videoHint');
   if (hint) hint.textContent = 'Your video will be about ' + Math.floor(secs / 60) + ':' + String(Math.round(secs % 60)).padStart(2, '0') + '. Keep this page open until it is ready.';
   let out = null;
-  for (const tier of [{ k: 1, fps: 30, bps: 4e6 }, { k: 0.75, fps: 24, bps: 2.5e6 }]) {   // second try is lighter for slow computers
-    out = await recordOnce(items, tier, onProgress);
+  const phoneLike = matchMedia('(max-width: 600px)').matches || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
+  const tiers = phoneLike   // phones first try a smaller, lighter recording (desktop settings often stall mobile encoders) and step down if it gives up
+    ? [{ k: 0.66, fps: 24, bps: 2e6 }, { k: 0.5, fps: 20, bps: 1.2e6 }, { k: 0.34, fps: 15, bps: 7e5 }]
+    : [{ k: 1, fps: 30, bps: 4e6 }, { k: 0.75, fps: 24, bps: 2.5e6 }];
+  for (const tier of tiers) {
+    try { out = await recordOnce(items, tier, onProgress); }
+    catch (e) { out = { ok: false }; }   // a failed attempt (e.g. recorder threw) just moves on to the next, lighter tier
     if (out.ok || videoCancelled) break;
   }
   for (const it of items) { if (it.photo && it.photo.close) { try { it.photo.close(); } catch (e) {} } it.photo = null; }

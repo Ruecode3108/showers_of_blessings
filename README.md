@@ -21,9 +21,10 @@ browser's on-device storage (IndexedDB).
   small. Tap a thumbnail to remove it.
 - **The showers** — release all your blessings and watch them fall into the
   garden. Tap any drop afterwards to read, edit, or clear that month.
-- **Music** — choose built-in Soft chimes (generated in the browser, no audio
-  files), pick your own song from your device, or turn music off. Bundled
-  
+- **Music** — choose Soft chimes (gentle chimes generated in the browser, no
+  audio files), upload your own music from your device, or choose No music
+  for silent showers. Your choice also decides the video's music.
+
 - **Create a video** — renders the showers onto a canvas and records it
   (about a minute, with music included) so you can download it, save it to
   your device, or share it. Your name, if entered, becomes the video title.
@@ -91,8 +92,9 @@ etc.) with `index.html` at the root and the `fonts/` folder alongside it.
 
 ## Customising
 
-- **Bundled songs:** drop mp3s in a `music/` folder and list them in
-  `t
+- **Music choices:** the three options on the music screen (Soft chimes,
+  Upload my own music, No music) are built in `musicOptions()` in `script.js`;
+  Soft chimes are generated with the Web Audio API in the `Music` module.
 - **Colours:** the twelve month colours are the `COLORS` array at the top
   of `script.js`.
 - **Video length:** `VID.LENGTH` / `VID.EXTRA` near the video section of

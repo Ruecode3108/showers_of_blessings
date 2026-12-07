@@ -519,7 +519,8 @@ button#enterBtn,#enterBtn,#prevBtn,#releaseBtn,#monthCount,.hint{font-family:var
 .music-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border:1px solid rgba(255,255,255,.85);border-radius:18px;background:rgba(255,255,255,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);color:#0c3558;text-align:left;cursor:pointer}
 .music-row[aria-pressed="true"]{background:#fff;box-shadow:0 0 0 3px #4A90E2}
 .music-row b{display:block;font:500 21px/1.1 var(--font-display)}
-.music-row small{font:400 12px var(--font-ui);opacity:.75}
+.music-row span{min-width:0}
+.music-row small{font:400 12px var(--font-ui);opacity:.75;overflow-wrap:anywhere}
 .music-row .icon{width:20px;height:20px;opacity:0;flex:none}
 .music-row[aria-pressed="true"] .icon{opacity:1}
 #musicNote{min-height:20px;margin:0 0 10px;font:400 13px var(--font-ui);color:#9b1c1c}
