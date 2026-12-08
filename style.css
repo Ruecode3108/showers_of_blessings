@@ -126,7 +126,8 @@ button#enterBtn {
   visibility: hidden;
 }
 
-#enterBtn {
+/* button#enterBtn (not just #enterBtn) so this z-index actually wins over the first rule above */
+button#enterBtn {
   position: fixed;
   bottom: 40px;
   left: 50%;

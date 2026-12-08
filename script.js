@@ -601,7 +601,9 @@ updateSyncState();
 
 /* ---------- Curtain ---------- */
 function enterClouds() {
-  $('cover').classList.add('open');
+  const cover = $('cover');
+  cover.classList.add('open');
+  cover.style.pointerEvents = 'none';   // belt and braces: never block the page behind, even if CSS is ignored
   $('enterBtn').style.display = 'none';
 }
 $('enterBtn').onclick = enterClouds;

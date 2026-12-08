@@ -241,6 +241,17 @@ function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).se
   </div>
 
   <button id="enterBtn">Enter the Clouds</button>
+  <script>
+    // Fallback so this button works even if script.js fails to load or errors (e.g. a stale
+    // cached script, or a browser that chokes on part of it). script.js registers the same
+    // action; opening twice is harmless.
+    document.getElementById('enterBtn').addEventListener('click', function () {
+      var cover = document.getElementById('cover');
+      cover.classList.add('open');
+      cover.style.pointerEvents = 'none';
+      this.style.display = 'none';
+    });
+  </script>
 
 
   <script src="script.js"></script>
