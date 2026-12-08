@@ -32,17 +32,192 @@ const Store = (() => {
 /* ---------- State ---------- */
 let data = MONTHS.map(() => ({ text: '', word: '', photos: [] }));
 let i = 0, finished = false, editing = false, resetting = false;
-let musicSel = { id: 'ambient', type: 'ambient' }, userFile = null;
 let userName = '';                                  // for the video title: "<name>'s Showers of Blessing for <year>"
+let introSeen = false;                              // returning users skip the instructions + splash and continue where they left off
+let updatedAt = 0;                                  // when this copy was last saved (the newest copy wins when syncing)
+let saveTimer, cloudTimer, applyingRemote = false;
 
 const has = b => b.text || b.word || b.photos.length;
-const persist = () => resetting ? Promise.resolve() : Store.set(KEY, { year: YEAR, blessings: data, finished, music: musicSel, name: userName })
-  .then(() => { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); })
-  .catch(e => notify(e && e.name === 'QuotaExceededError'
-    ? 'Your phone is out of storage space, so this could not be saved. Free some space or remove a picture.'
-    : 'This browser cannot save here (private mode?). Your blessings will be lost when you close the page.'));
 const status = msg => { $('writerStatus').textContent = msg || ''; };
 const keepText = () => { data[i].text = $('blessingInput').value.trim(); };
+
+/* ---------- Saving: autosave on this device, like a form that remembers your answers ---------- */
+const SHADOW_KEY = 'showers-draft-' + YEAR;         // text-only mirror, so words survive even if IndexedDB is unavailable
+const SAVE_NOTE_DEFAULT = $('saveNote') ? $('saveNote').textContent : '';
+const timeStr = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function setSaveStatus(state) {
+  const el = $('saveNote'); if (!el) return;
+  el.textContent = state === 'saving' ? 'Saving…'
+    : state === 'saved' ? 'Saved on this device · ' + timeStr(Date.now()) + '. Close and come back anytime — you will continue where you left off.'
+    : state === 'cloud' ? 'Saved on this device and backed up to your cloud copy · ' + timeStr(Date.now()) + '.'
+    : SAVE_NOTE_DEFAULT;
+}
+function shadowSave() {                              // best effort: photos can't live in localStorage, words always can
+  try {
+    localStorage.setItem(SHADOW_KEY, JSON.stringify({
+      year: YEAR, updatedAt,
+      blessings: data.map(b => ({ text: b.text || '', word: b.word || '', photoCount: b.photos.length })),
+      finished, month: i, introSeen, name: userName
+    }));
+  } catch (e) { /* storage full/blocked: IndexedDB is still the primary copy */ }
+}
+const persist = () => {
+  if (resetting) return Promise.resolve();
+  setSaveStatus('saving');
+  if (!applyingRemote) updatedAt = Date.now();
+  const snapshot = { year: YEAR, blessings: data, finished, name: userName, month: i, introSeen, updatedAt };
+  shadowSave();
+  return Store.set(KEY, snapshot)
+    .then(() => {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      setSaveStatus('saved');
+      scheduleCloudPush();
+    })
+    .catch(e => {
+      notify(e && e.name === 'QuotaExceededError'
+        ? 'Your phone is out of storage space, so this could not be saved. Free some space or remove a picture.'
+        : 'This browser cannot save here (private mode?). Your words are kept in this tab only — use “Back up & continue later” below to download a backup file so they are not lost when you close the page.');
+    });
+};
+function scheduleSave() {                            // every keystroke ends up saved, without hammering the disk
+  setSaveStatus('saving');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => { keepText(); await persist(); renderDots(); }, 350);
+}
+
+/* ---------- Optional cloud backup (your own Google Sheet, like a form's responses) ---------- */
+const SYNC_URL_KEY = 'showers-sync-url', SYNC_CODE_KEY = 'showers-sync-code';
+let syncUrl = '', syncCode = '';
+try {
+  syncUrl = localStorage.getItem(SYNC_URL_KEY) || '';
+  syncCode = localStorage.getItem(SYNC_CODE_KEY) || '';
+  const q = new URLSearchParams(location.search);   // a link like ?sync=...&code=... connects this device, then keeps working after
+  if (q.get('sync')) { syncUrl = q.get('sync'); localStorage.setItem(SYNC_URL_KEY, syncUrl); }
+  if (q.get('code')) { syncCode = q.get('code'); localStorage.setItem(SYNC_CODE_KEY, syncCode); }
+} catch (e) { /* storage blocked: cloud stays off, device saving still works */ }
+const newSyncCode = () => {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', buf = new Uint8Array(8);
+  try { crypto.getRandomValues(buf); } catch (e) { for (let n = 0; n < 8; n++) buf[n] = Math.floor(Math.random() * 256); }
+  const s = [...buf].map(n => chars[n % chars.length]).join('');
+  return s.slice(0, 4) + '-' + s.slice(4);
+};
+if (!syncCode) { syncCode = newSyncCode(); try { localStorage.setItem(SYNC_CODE_KEY, syncCode); } catch (e) {} }
+const cloudOn = () => !!(syncUrl && syncCode);
+function cloudPayload() {                            // words only: small enough for one Sheet cell; photos stay in the backup file
+  return {
+    year: YEAR, updatedAt, finished, month: i, introSeen, name: userName,
+    blessings: data.map(b => ({ text: b.text || '', word: b.word || '', photoCount: b.photos.length }))
+  };
+}
+let cloudPushing = false;
+async function cloudPush(manual) {
+  if (resetting || applyingRemote) return false;
+  if (!cloudOn()) { if (manual) setStorageStatus('Add your Google Sheet link first (see “How to connect” below), then tap Back up now.'); return false; }
+  if (cloudPushing) return false;
+  cloudPushing = true;
+  try {
+    const r = await fetch(syncUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: syncCode, updatedAt, payload: cloudPayload() }) });
+    if (r && r.ok === false) throw new Error('bad response');
+    try { localStorage.setItem('showers-sync-at', String(Date.now())); } catch (e) {}
+    updateSyncState();
+    if (manual) setStorageStatus('Backed up to your Google Sheet · ' + timeStr(Date.now()) + '. Open this page on another device with the same link/code to carry on.');
+    else setSaveStatus('cloud');
+    return true;
+  } catch (e) {
+    if (manual) setStorageStatus('Could not reach your Sheet. Check the link, then try again. (Your copy on this device is safe.)');
+    return false;
+  } finally { cloudPushing = false; }
+}
+function scheduleCloudPush() {                       // quiet auto-backup a few seconds after you stop typing
+  if (!cloudOn() || applyingRemote) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => cloudPush(false), 2500);
+}
+function applyCloudPayload(p) {                      // a newer cloud copy: take its words, keep this device's pictures
+  applyingRemote = true;
+  data = MONTHS.map((_, m) => {
+    const b = (p.blessings && p.blessings[m]) || {};
+    return { text: b.text || '', word: b.word || '', photos: (data[m] && data[m].photos) || [] };
+  });
+  finished = !!p.finished;
+  introSeen = introSeen || !!p.introSeen;
+  if (typeof p.name === 'string') userName = p.name;
+  if (typeof p.month === 'number') i = Math.max(0, Math.min(11, p.month));
+  updatedAt = p.updatedAt || updatedAt;
+  const ni = $('nameInput'); if (ni) ni.value = userName;
+  persist();                                         // snapshot picks up the remote timestamp while applyingRemote is set
+  applyingRemote = false;
+  render(); renderGarden();
+  if (introSeen) { if ($('intro')) $('intro').hidden = true; enterClouds(); }
+  if (finished) showEnd();
+}
+async function cloudPull(manual) {
+  if (!cloudOn()) { if (manual) setStorageStatus('Connect your Google Sheet first (paste its Web app link above), then tap Restore from cloud.'); return false; }
+  try {
+    const sep = syncUrl.includes('?') ? '&' : '?';
+    const r = await fetch(syncUrl + sep + 'code=' + encodeURIComponent(syncCode) + '&action=get');
+    if (!r.ok) throw new Error('http ' + r.status);
+    const remote = await r.json();
+    const p = remote && remote.payload;
+    if (!p || !Array.isArray(p.blessings)) { if (manual) setStorageStatus('No cloud backup found for this code yet. Tap Back up now first.'); return false; }
+    const remoteAt = +(p.updatedAt || remote.updatedAt || 0);
+    if (remoteAt <= updatedAt) { if (manual) setStorageStatus('This device already has the newest copy' + (updatedAt ? ' — saved ' + timeStr(updatedAt) : '') + '. Nothing to restore.'); return false; }
+    applyCloudPayload(p);
+    if (manual) setStorageStatus('Restored your words from your cloud backup' + (remoteAt ? ' (' + timeStr(remoteAt) + ')' : '') + '. Pictures on this device were kept; restore a backup file to bring pictures from another device.');
+    return true;
+  } catch (e) {
+    if (manual) setStorageStatus("Could not reach your Sheet. Check the link and your connection, then try again. (This device's copy is untouched.)");
+    return false;
+  }
+}
+
+/* ---------- Backup file: everything in one portable file, no account needed ---------- */
+const blobToDataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+const dataUrlToBlob = async url => (await fetch(url)).blob();
+async function fullPayload() {
+  const blessings = [];
+  for (const b of data) blessings.push({ text: b.text || '', word: b.word || '', photos: await Promise.all((b.photos || []).map(blobToDataUrl)) });
+  return { app: 'showers-of-blessings', year: YEAR, updatedAt, finished, month: i, introSeen, name: userName, blessings };
+}
+function downloadBackup() {
+  setStorageStatus('Preparing your backup file…');
+  fullPayload().then(p => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(p)], { type: 'application/json' }));
+    a.download = 'showers-of-blessings-backup-' + YEAR + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    setStorageStatus('Backup file downloaded. Keep it somewhere safe — restore it on any device from “Restore backup file” to carry on.');
+  }).catch(() => setStorageStatus('Sorry, the backup file could not be created on this device.'));
+}
+async function importBackup(file) {
+  try {
+    const p = JSON.parse(await file.text());
+    if (!p || !Array.isArray(p.blessings) || p.blessings.length !== 12) throw new Error('shape');
+    applyingRemote = true;
+    const blessings = [];
+    for (const b of p.blessings) {
+      const photos = [];
+      for (const ph of (b.photos || [])) { if (typeof ph === 'string') photos.push(await dataUrlToBlob(ph)); else if (ph) photos.push(ph); }
+      blessings.push({ text: b.text || '', word: b.word || '', photos });
+    }
+    data = blessings;
+    finished = !!p.finished; introSeen = !!p.introSeen;
+    if (typeof p.name === 'string') userName = p.name;
+    if (typeof p.month === 'number') i = Math.max(0, Math.min(11, p.month));
+    updatedAt = p.updatedAt || updatedAt;
+    const ni = $('nameInput'); if (ni) ni.value = userName;
+    persist();
+    applyingRemote = false;
+    render(); renderGarden();
+    if (introSeen) { if ($('intro')) $('intro').hidden = true; enterClouds(); }
+    if (finished) showEnd();
+    setStorageStatus('Backup restored — welcome back. Your blessings are saved on this device again.');
+  } catch (e) {
+    applyingRemote = false;
+    setStorageStatus('That file is not a Showers of Blessings backup. Pick the .json file you downloaded earlier.');
+  }
+}
 
 /* ---------- Screen for one month ---------- */
 function render() {
@@ -73,16 +248,13 @@ function renderThumbs() {
 
 function go(n) {
   keepText();
-  persist();
   i = Math.max(0, Math.min(11, n));
+  persist();
   render();
   arrive();
 }
 
 /* ---------- One word: type it ---------- */
-let actx;
-const audioCtx = () => actx || (actx = new (window.AudioContext || window.webkitAudioContext)());
-
 function renderWord() {
   const b = data[i];
   $('wordChip').hidden = !b.word;
@@ -103,8 +275,7 @@ sheet.addEventListener('close', () => {
 });
 $('wordInput').addEventListener('input', e => {
   data[i].word = e.target.value.trim().slice(0, 60);
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(persist, 800);
+  scheduleSave();
 });
 $('wsClear').onclick = () => {
   data[i].word = '';
@@ -210,8 +381,7 @@ function editMonth(m) {
   $('finaleText').hidden = true;
   $('dots').hidden = true;
   $('endBar').hidden = true;
-  $('musicScreen').hidden = true;
-  i = m; render(); arrive();
+  i = m; persist(); render(); arrive();
   $('releaseBtn').textContent = 'Save changes';
   $('prevBtn').textContent = 'Back'; $('prevBtn').style.visibility = 'visible';
   $('writer').scrollIntoView({ behavior: 'smooth' });
@@ -223,138 +393,8 @@ function showEnd() {
   $('dots').hidden = false;
   $('prevBtn').textContent = 'Back';
   $('endBar').hidden = false;
-  $('musicScreen').hidden = true;
   renderGarden();
 }
-
-/* ---------- Music: a soft generated tune, so there are no files or licences to manage ---------- */
-const Music = (() => {
-  let c, master, mus, bus, timer, k = 0, on = false, lvl = 0.3;
-  const hz = st => 261.63 * 2 ** (st / 12);
-  const CH = [[0, 4, 7, 11], [-3, 0, 4, 7], [-7, -3, 0, 4], [-5, -1, 2, 7]];
-  const PEN = [12, 14, 16, 19, 21, 24, 26, 28];
-  const pick = () => PEN[Math.floor(Math.random() * PEN.length)];
-  function note(f, t, dur, type, peak, att) {
-    const o = c.createOscillator(), e = c.createGain();
-    o.type = type; o.frequency.value = f;
-    e.gain.setValueAtTime(0.0001, t);
-    e.gain.linearRampToValueAtTime(peak, t + att);
-    e.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(e); e.connect(bus); o.start(t); o.stop(t + dur + 0.1);
-  }
-  function step() {
-    const t = c.currentTime + 0.05, ch = CH[Math.floor(k / 4) % 4];
-    if (k % 4 === 0) ch.forEach(st => note(hz(st - 12), t, 7.5, 'triangle', 0.05, 2));
-    note(hz(pick()), t, 3, 'sine', 0.1, 0.02);
-    if (Math.random() < 0.5) note(hz(pick()), t + 0.7, 3, 'sine', 0.07, 0.02);
-    k++;
-  }
-  function build() {
-    c = audioCtx();
-    master = c.createGain(); master.connect(c.destination);
-    mus = c.createGain(); mus.gain.value = lvl; mus.connect(master);
-    bus = c.createGain(); bus.connect(mus);
-    const d = c.createDelay(1), fb = c.createGain(), lp = c.createBiquadFilter();
-    d.delayTime.value = 0.42; fb.gain.value = 0.38; lp.type = 'lowpass'; lp.frequency.value = 1800;
-    bus.connect(d); d.connect(lp); lp.connect(fb); fb.connect(d); lp.connect(mus);
-  }
-  const ramp = (g, v, s) => g.gain.setTargetAtTime(v, c.currentTime, s);
-  let el, sel = { type: 'ambient' }, playing = false, vd;
-  function play() {
-    clearInterval(timer);
-    if (el) el.pause();
-    if (!c) build();
-    playing = true;                                   // set before anything async so a queued use() is not lost
-    const resumed = c.resume(); if (resumed && resumed.catch) resumed.catch(() => {});   // wake the audio context
-    if (sel.type === 'ambient') { step(); timer = setInterval(step, 1500); }
-    else if (sel.type !== 'none') {
-      if (!el) {
-        el = new Audio(); el.loop = true; el.preload = 'auto';
-        try { c.createMediaElementSource(el).connect(mus); }   // tap it for music + video, best effort...
-        catch (e) { /* ...if we can't tap it, let it play straight to the speakers */ }
-      }
-      el.src = sel.url;
-      try { el.load(); } catch (e) {}
-      el.play().catch(() => {});                      // called in the same tick as the tap, not after an await
-    }
-  }
-  return {
-    start() { if (!playing) play(); },
-    use(x) { sel = x; if (playing) play(); },
-    level(v) { lvl = v; if (c) ramp(mus, v, 0.8); },
-    mute(m) { if (c) ramp(master, m ? 0 : 1, 0.1); },
-    videoTrack() {                                  // audio copy of everything heard, for video capture
-      if (!c) build();
-      if (!vd) { vd = c.createMediaStreamDestination(); master.connect(vd); }
-      return vd.stream.getAudioTracks()[0] || null;
-    }
-  };
-})();
-/* ---------- Music screen: soft chimes, your own upload, or no music ---------- */
-function applyMusic(o) {
-  const t = o.type === 'track' && typeof TRACKS !== 'undefined' && TRACKS.find(x => x.id === o.id);   // bundled tracks are gone; this only covers an old saved choice
-  if (o.type === 'file' && o.blob) Music.use({ type: 'file', url: URL.createObjectURL(o.blob) });
-  else if (t) Music.use({ type: 'track', url: t.file });
-  else if (o.type === 'none') Music.use({ type: 'none' });
-  else Music.use({ type: 'ambient' });
-}
-function musicOptions() {   // exactly three choices: soft chimes, upload your own music, or no music
-  return [
-    { id: 'ambient', type: 'ambient', name: 'Soft chimes', note: 'Gentle built-in chimes' },
-    { id: 'file', type: 'file', name: 'Upload my own music', note: userFile ? userFile.name + (musicSel.id === 'file' ? ' · Tap to change' : '') : 'Pick a song from your device' },
-    { id: 'none', type: 'none', name: 'No music', note: 'Watch the showers in silence' }
-  ];
-}
-function renderMusic() {
-  const ul = $('musicList');
-  ul.innerHTML = '';
-  musicOptions().forEach(o => {
-    const li = document.createElement('li'), b = document.createElement('button');
-    b.type = 'button'; b.className = 'music-row';
-    b.setAttribute('aria-pressed', String(o.id === musicSel.id));
-    b.innerHTML = '<span><b></b><small></small></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
-    b.querySelector('b').textContent = o.name;
-    b.querySelector('small').textContent = o.note;
-    b.onclick = () => {
-      if (o.id !== 'file') return chooseMusic(o);
-      if (userFile && musicSel.id !== 'file') chooseMusic(userFile); else $('musicFile').click();
-    };
-    li.appendChild(b); ul.appendChild(li);
-  });
-}
-function chooseMusic(o) {
-  musicSel = o.type === 'file' ? o : { id: o.id, type: o.type };
-  if (o.type === 'file') userFile = o;
-  $('musicNote').textContent = '';
-  applyMusic(musicSel); renderMusic(); persist();
-}
-$('musicFile').onchange = e => {
-  const f = e.target.files[0];
-  e.target.value = '';
-  if (!f) return;
-  if (f.size > 15e6) { $('musicNote').textContent = 'That song is too big. Pick one under 15 MB.'; return; }
-  chooseMusic({ id: 'file', type: 'file', blob: f, name: f.name.replace(/\.[^.]+$/, '') });
-};
-
-function openMusic(first) {
-  editing = false;
-  $('writer').hidden = true; $('endBar').hidden = true; $('finaleText').hidden = true; $('dots').hidden = true;
-  $('musicScreen').hidden = false;
-  $('musicStartText').textContent = first ? 'Start the showers' : 'Play the showers';
-  renderMusic();
-  Music.level(0.8); Music.start();
-  scrollTo(0, 0);
-}
-$('musicStart').onclick = () => finale();
-$('musicBtn').onclick = () => openMusic(false);
-
-let muted = false;
-$('soundBtn').onclick = () => {
-  muted = !muted;
-  Music.mute(muted);
-  $('soundBtn').classList.toggle('muted', muted);
-  $('soundBtn').setAttribute('aria-pressed', muted);
-};
 
 /* ---------- The finale: drops fall with picture and word, then land in the garden ---------- */
 function showerDrop(m) {
@@ -401,7 +441,6 @@ async function showers() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { $('endBar').hidden = false; return; }
   renderGarden(true);
   scrollTo(0, 0);
-  Music.start(); Music.level(1);
   drizzle(25);
   const lanes = innerWidth < 520 ? [30, 70] : [22, 50, 78];
   let k = 0;
@@ -414,7 +453,6 @@ async function showers() {
   }
   await wait(4800);
   if (run !== my) return;
-  Music.level(0.3);
   $('endBar').hidden = false;
 }
 function finale() { finished = true; persist(); showers(); }
@@ -426,8 +464,8 @@ $('releaseBtn').onclick = async () => {
   if (editing) { showEnd(); return; }
   const m = i;
   const slip = has(data[m]) ? slipAway(m) : Promise.resolve();
-  if (m < 11) { i++; render(); arrive(); slip.then(renderGarden); }
-  else { await slip; renderGarden(); finished = true; persist(); openMusic(true); }
+  if (m < 11) { i++; persist(); render(); arrive(); slip.then(renderGarden); }
+  else { await slip; renderGarden(); finale(); }
 };
 $('prevBtn').onclick = () => (editing ? showEnd() : go(i - 1));
 
@@ -450,18 +488,8 @@ if (/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Bytedance|Line\/|Micr
   notify('You are in an in-app browser. For saving, open this page in Chrome or Safari.', true);
 }
 
-/* ---------- Autosave ---------- */
-const NOTE = $('saveNote').textContent;
-let saveTimer, noteTimer;
-function savedFlash() {
-  $('saveNote').textContent = 'Saved.';
-  clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { $('saveNote').textContent = NOTE; }, 1500);
-}
-$('blessingInput').addEventListener('input', () => {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => { keepText(); await persist(); renderDots(); savedFlash(); }, 1200);
-});
+/* ---------- Autosave: typing is enough — there is no Save button to forget ---------- */
+$('blessingInput').addEventListener('input', () => scheduleSave());
 const flush = () => { if (!resetting) { keepText(); persist(); } };
 let armTimer;
 $('startOver').onclick = async () => {
@@ -474,6 +502,7 @@ $('startOver').onclick = async () => {
   }
   clearTimeout(armTimer); clearTimeout(saveTimer);
   resetting = true;
+  try { localStorage.removeItem(SHADOW_KEY); localStorage.removeItem(SYNC_URL_KEY); localStorage.removeItem(SYNC_CODE_KEY); localStorage.removeItem('showers-sync-at'); } catch (e) {}
   await Store.reset();
   location.reload();
 };
@@ -520,19 +549,66 @@ function arrive() {
 const introAck = $('introAck'), introDone = $('introDone'), introBox = $('intro');
 if (introAck && introDone) {
   introAck.onchange = () => { introDone.disabled = !introAck.checked; };
-  introDone.onclick = () => { if (introAck.checked && introBox) introBox.hidden = true; };
+  introDone.onclick = () => { if (introAck.checked && introBox) { introBox.hidden = true; introSeen = true; persist(); } };
 }
 
+/* ---------- Back up & continue later: cloud copy + portable backup file ---------- */
+function setStorageStatus(msg) { const el = $('storageStatus'); if (el) el.textContent = msg || ''; }
+function updateSyncState() {
+  const el = $('syncState'); if (!el) return;
+  if (!cloudOn()) { el.textContent = 'Cloud backup is off — your blessings are saved on this device only.'; return; }
+  let at = '';
+  try { const t = +localStorage.getItem('showers-sync-at'); if (t) at = ' Last backed up ' + timeStr(t) + '.'; } catch (e) {}
+  el.textContent = 'Cloud backup is on (your Google Sheet).' + at;
+}
+const storageSheet = $('storageSheet');
+function openStorage() {
+  const codeEl = $('syncCodeInput'), urlEl = $('syncUrlInput');
+  if (codeEl) codeEl.value = syncCode;
+  if (urlEl) urlEl.value = syncUrl;
+  updateSyncState();
+  setStorageStatus(data.some(has)
+    ? 'Saved on this device as you type. Connect your Sheet once and every change backs up automatically — open this page on any device with the same link/code and carry on where you left off.'
+    : 'Write a blessing first — it saves automatically as you type. This panel adds a cloud copy and a portable backup file.');
+  if (storageSheet && !storageSheet.open) storageSheet.showModal();
+}
+if ($('storageBtn')) $('storageBtn').onclick = openStorage;
+if ($('storageClose')) $('storageClose').onclick = () => storageSheet.close();
+if ($('syncCopyBtn')) $('syncCopyBtn').onclick = () => {
+  const el = $('syncCodeInput'); if (el) el.select();
+  if (navigator.clipboard) navigator.clipboard.writeText(syncCode).then(() => setStorageStatus('Code copied. Paste it on your other device in this same panel.'));
+};
+if ($('syncRegenBtn')) $('syncRegenBtn').onclick = () => {
+  syncCode = newSyncCode();
+  try { localStorage.setItem(SYNC_CODE_KEY, syncCode); } catch (e) {}
+  if ($('syncCodeInput')) $('syncCodeInput').value = syncCode;
+  setStorageStatus('New code saved on this device. Your old cloud copy stays under the old code — tap Back up now to start a fresh one.');
+};
+if ($('syncSaveBtn')) $('syncSaveBtn').onclick = () => {
+  const v = ($('syncUrlInput').value || '').trim();
+  if (v && !/^https?:\/\//i.test(v)) { setStorageStatus('That link does not start with https:// — paste the full Web app URL from Apps Script (it ends in /exec).'); return; }
+  syncUrl = v;
+  try { if (v) localStorage.setItem(SYNC_URL_KEY, v); else localStorage.removeItem(SYNC_URL_KEY); } catch (e) {}
+  updateSyncState();
+  setStorageStatus(v ? 'Connected. Backing up your words now…' : 'Cloud backup turned off. Everything still saves on this device.');
+  if (v) { keepText(); persist(); cloudPush(true); }
+};
+if ($('cloudBackupBtn')) $('cloudBackupBtn').onclick = async () => { keepText(); await persist(); await cloudPush(true); };
+if ($('cloudRestoreBtn')) $('cloudRestoreBtn').onclick = async () => { setStorageStatus('Checking your cloud copy…'); await cloudPull(true); };
+if ($('backupFileBtn')) $('backupFileBtn').onclick = downloadBackup;
+if ($('backupInput')) $('backupInput').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); };
+updateSyncState();
+
 /* ---------- Curtain ---------- */
-$('enterBtn').onclick = () => {
+function enterClouds() {
   $('cover').classList.add('open');
   $('enterBtn').style.display = 'none';
-  Music.start(); Music.level(0.3);
-  $('soundBtn').hidden = false;
-};
+}
+$('enterBtn').onclick = enterClouds;
 
-/* ---------- Start: load what was saved on this device ---------- */
+/* ---------- Start: restore what was saved, and pick up where the person left off ---------- */
 (async () => {
+  let restored = false;
   try {
     const saved = await Store.get(KEY);
     if (saved && saved.blessings && saved.blessings.length === 12) {
@@ -540,15 +616,36 @@ $('enterBtn').onclick = () => {
       data = saved.blessings.map(b => ({ text: b.text || '', word: b.word || '', photos: b.photos || [] }));
       if (hadVoice) persist();
       finished = !!saved.finished;
-      if (saved.music) { musicSel = saved.music; if (musicSel.type === 'file') userFile = musicSel; if (musicSel.type === 'track' && typeof TRACKS === 'undefined') musicSel = { id: 'ambient', type: 'ambient' }; }
       if (typeof saved.name === 'string') userName = saved.name;
-      const ni = $('nameInput'); if (ni) ni.value = userName;
+      if (typeof saved.month === 'number') i = Math.max(0, Math.min(11, saved.month));
+      introSeen = !!saved.introSeen;
+      updatedAt = saved.updatedAt || 0;
+      restored = true;
     }
-  } catch (e) { /* private mode: it still works, it just won't remember */ }
-  applyMusic(musicSel);
+  } catch (e) { /* private mode: fall through to the text-only copy below */ }
+  if (!restored) {                                  // IndexedDB unavailable/empty: recover the words from the mirror
+    try {
+      const sh = JSON.parse(localStorage.getItem(SHADOW_KEY) || 'null');
+      if (sh && sh.blessings && sh.blessings.length === 12) {
+        data = sh.blessings.map(b => ({ text: b.text || '', word: b.word || '', photos: [] }));
+        finished = !!sh.finished; introSeen = !!sh.introSeen; updatedAt = sh.updatedAt || 0;
+        if (typeof sh.month === 'number') i = Math.max(0, Math.min(11, sh.month));
+        if (typeof sh.name === 'string') userName = sh.name;
+        restored = true;
+      }
+    } catch (e) { /* nothing saved yet */ }
+  }
+  const ni = $('nameInput'); if (ni) ni.value = userName;
   render();
   renderGarden();
-  if (finished) showEnd();
+  updateSyncState();
+  if (introSeen) {                                  // welcome back: no splash, no instructions — straight to where they stopped
+    if ($('intro')) $('intro').hidden = true;
+    enterClouds();
+    if (finished) showEnd();
+    else if (restored) $('saveNote').textContent = 'Welcome back — your blessings were restored' + (updatedAt ? ' from ' + new Date(updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ' on this device') + '. Pick up where you left off.';
+  } else if (finished) showEnd();
+  if (cloudOn()) cloudPull(false);                  // quietly check for a newer copy backed up from another device
 })();
 
 /* ---------- Video: render the showers onto a canvas and record it, so the user can save or download it ---------- */
@@ -717,7 +814,7 @@ function renderVideoFrame(ctx, t, items, slots, VW, VH) {
 }
 function videoMime() {
   if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
-  const list = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   for (const m of list) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) {} }
   return '';
 }
@@ -740,11 +837,6 @@ async function renderShowerVideo(items, onProgress) {
   const mime = videoMime();
   const stream = canvas.captureStream(FPS);
   const tracks = [...stream.getVideoTracks()];
-  const wasMuted = muted;
-  try {                                                                     // include music in the video, best effort
-    Music.mute(false); Music.level(1); Music.start();
-    const at = Music.videoTrack(); if (at) tracks.push(at);
-  } catch (e) {}
 
   const recOpts = { videoBitsPerSecond: 4000000 };
   if (mime) recOpts.mimeType = mime;
@@ -771,7 +863,6 @@ async function renderShowerVideo(items, onProgress) {
   if (rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
   await stopped;
   for (const it of items) { if (it.photo && it.photo.close) { try { it.photo.close(); } catch (e) {} } it.photo = null; }
-  try { Music.mute(wasMuted); Music.level(0.3); } catch (e) {}
   videoRec = null;
   const type = mime || 'video/webm';
   return { blob: new Blob(chunks, { type }), type, ext: type.indexOf('mp4') >= 0 ? 'mp4' : 'webm' };
@@ -852,7 +943,7 @@ const shareBtn = $('shareBtn'); if (shareBtn) shareBtn.onclick = shareApp;
 /* ---------- Your name (for the video title) ---------- */
 const nameInput = $('nameInput');
 if (nameInput) {
-  nameInput.addEventListener('input', e => { userName = e.target.value; persist(); });
+  nameInput.addEventListener('input', e => { userName = e.target.value; scheduleSave(); });
 }
 
 /* Makes the VIDEO drops look and move like the drops on the site.
@@ -1084,8 +1175,6 @@ async function recordOnce(items, tier, onProgress) {
   const mime = videoMime();
   const videoTracks = [...canvas.captureStream(FPS).getVideoTracks()];
   const tracks = [...videoTracks];
-  const wasMuted = muted;
-  try { Music.mute(false); Music.level(1); Music.start(); const at = musicSel.type === 'none' ? null : Music.videoTrack(); if (at) tracks.push(at); } catch (e) {}   // no silent audio track when No music was chosen: some phone recorders reject the mix
   const opts = { videoBitsPerSecond: tier.bps };
   if (mime) opts.mimeType = mime;
   let rec;
@@ -1123,7 +1212,6 @@ async function recordOnce(items, tier, onProgress) {
   if (rec.state !== 'inactive') { try { rec.requestData(); rec.stop(); } catch (e) {} }
   await stopped;
   videoRec = null;
-  try { Music.mute(wasMuted); Music.level(0.3); } catch (e) {}
   const type = rec.mimeType || mime || 'video/webm';   // the recorder's actual container (it may normalise or fall back)
   return { ok: !failed && !videoCancelled, blob: new Blob(chunks, { type }), type, ext: type.indexOf('mp4') >= 0 ? 'mp4' : 'webm' };
 }
