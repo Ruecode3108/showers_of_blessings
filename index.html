@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Write your blessings for each month, release them into the rain, and create a video of your showers of blessings. Private by design — autosaved on your device as you type, with an optional backup to your own Google Sheet so you can continue anywhere.">
+  <meta name="description" content="Write your blessings for each month, release them into the rain, and create a video of your showers of blessings. Private by design — autosaved on your device as you type, so you can close the page and continue where you left off.">
   <meta name="theme-color" content="#7EC8FF">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 450'><path d='M170 0C185 55 340 150 340 290C340 380 262 450 170 450C78 450 0 380 0 290C0 150 155 55 170 0Z' fill='%234db8ff'/></svg>">
   <title>Showers of Blessings</title>
@@ -61,7 +61,7 @@
     <p class="script-line">Showers of</p>
     <h1>BLESSINGS</h1>
     <p class="subtitle">Write about the beautiful blessings that you received through out the year</p>
-    <p class="privacy">Private by design. Saved on your device as you type — an optional backup to your own Google Sheet is there if you want it.</p>
+    <p class="privacy">Private by design. Everything is saved on your device as you type.</p>
 
     <label class="name-field">Your name <span>(used in your video title)</span>
       <input id="nameInput" type="text" maxlength="40" placeholder="Rue" autocomplete="name">
@@ -112,10 +112,6 @@
       <div class="dots" id="dots" role="group" aria-label="Jump to a month"></div>
       <p class="hint">One month at a time. You can skip a month if you want.</p>
       <p class="save-note" id="saveNote">Autosaved on this device as you type — close and come back anytime to continue.</p>
-      <div class="storage-actions">
-        <button id="storageBtn" type="button" class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 0 0 .4-8.98A7 7 0 0 0 4.6 12 3.5 3.5 0 0 0 5 19h12.5z"/></svg>Back up &amp; continue later</button>
-        <p id="syncState" class="sync-state">Cloud backup is off — your blessings are saved on this device only.</p>
-      </div>
     </div>
 
     <p class="write-label" id="finaleText" hidden>Your showers of blessing</p>
@@ -153,68 +149,7 @@
     <div class="ws-row"><button id="wsClear" type="button" class="pill">Clear</button><button id="wsDone" type="button" class="pill primary">Done</button></div>
   </dialog>
 
-  <dialog id="storageSheet">
-    <h2>Back up &amp; continue later</h2>
-    <p class="ws-stage storage-stage">Your blessings autosave on this device as you type — no Save button to forget. Return later, even on another device, and carry on instead of starting again.</p>
-
-    <h3 class="storage-h">Cloud copy (your own Google Sheet)</h3>
-    <p class="storage-note">Like a form&rsquo;s responses, a connected Google Sheet keeps a copy of your words. Connect it once and every change backs up automatically; use the same link and code on any device to pick up where you left off. Pictures stay on this device and in the backup file below.</p>
-    <label class="storage-field">Your private sync code
-      <span class="storage-row"><input id="syncCodeInput" type="text" readonly autocomplete="off"><button id="syncCopyBtn" type="button" class="pill">Copy</button><button id="syncRegenBtn" type="button" class="pill">New code</button></span>
-    </label>
-    <label class="storage-field">Google Sheet link (Apps Script Web app URL)
-      <input id="syncUrlInput" type="url" placeholder="https://script.google.com/macros/s/&hellip;/exec" autocomplete="off">
-    </label>
-    <div class="ws-row">
-      <button id="syncSaveBtn" type="button" class="pill primary">Save connection</button>
-      <button id="cloudBackupBtn" type="button" class="pill">Back up now</button>
-      <button id="cloudRestoreBtn" type="button" class="pill">Restore from cloud</button>
-    </div>
-    <details class="storage-help">
-      <summary>How to connect a free Google Sheet (2 minutes)</summary>
-      <ol>
-        <li>Create a Google Sheet, then open <b>Extensions &rarr; Apps Script</b>.</li>
-        <li>Replace the starter code with the script below and save.</li>
-        <li><b>Deploy &rarr; New deployment &rarr; Web app.</b> Choose &ldquo;Execute as: Me&rdquo; and &ldquo;Who has access: Anyone&rdquo;, deploy (approve the permissions for your own script), and copy the Web app URL &mdash; it ends in <b>/exec</b>.</li>
-        <li>Paste that URL above and tap <b>Save connection</b>. Keep your sync code private: anyone with the link <i>and</i> the code can read your backup.</li>
-      </ol>
-      <pre>// Showers of Blessings backup — paste into Apps Script
-function sheet_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sh = ss.getSheetByName('showers-backups') || ss.insertSheet('showers-backups');
-  if (sh.getLastRow() === 0) sh.appendRow(['code', 'updatedAt', 'json']);
-  return sh;
-}
-function doPost(e) {
-  var d = JSON.parse(e.postData.contents), sh = sheet_(), rows = sh.getDataRange().getValues();
-  var payload = JSON.stringify(d.payload || {});
-  for (var r = 1; r &lt; rows.length; r++) {
-    if (String(rows[r][0]) === String(d.code)) { sh.getRange(r + 1, 2, 1, 2).setValues([[d.updatedAt, payload]]); return json_({ ok: true }); }
-  }
-  sh.appendRow([d.code, d.updatedAt, payload]);
-  return json_({ ok: true });
-}
-function doGet(e) {
-  var code = (e.parameter || {}).code || '', sh = sheet_(), rows = sh.getDataRange().getValues();
-  for (var r = rows.length - 1; r >= 1; r--) {
-    if (String(rows[r][0]) === String(code)) return json_({ ok: true, updatedAt: rows[r][1], payload: JSON.parse(rows[r][2] || '{}') });
-  }
-  return json_({ ok: false });
-}
-function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }</pre>
-    </details>
-
-    <h3 class="storage-h">Backup file (no setup, works anywhere)</h3>
-    <p class="storage-note">Download one file with everything — words, highlighted phrases and pictures — and restore it on any device.</p>
-    <div class="ws-row">
-      <button id="backupFileBtn" type="button" class="pill primary">Download backup file</button>
-      <label class="pill" for="backupInput">Restore backup file</label>
-      <input id="backupInput" type="file" accept="application/json,.json" hidden>
-    </div>
-    <p id="storageStatus" role="status"></p>
-    <div class="ws-row"><button id="storageClose" type="button" class="pill primary">Done</button></div>
-  </dialog>
-
+  
   <div class="cloud-cover" id="cover">
     <svg class="curtain-svg left-svg" viewBox="0 0 500 800" preserveAspectRatio="none">
       <defs>
